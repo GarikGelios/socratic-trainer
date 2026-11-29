@@ -258,7 +258,13 @@ This matrix maps verified markup patterns in repository files to output fields.
   - selector path inside task block:
     - li > strong text exactly "Tasks Using This Output"
     - nested list: following sibling ul > li
-  - normalized by extracting IDs with regex /(\d+\.\d+)/ where present.
+  - extract and deduplicate task IDs in source order using regex /(\d+\.\d+)/.
+  - retain the full original labels in the entity-level `tasks_using_this_output`
+    chunk and in the task-level `text`; IDs are not substitutes for these labels.
+  - explicitly unlisted downstream tasks produce an empty ID array and retain the
+    literal source value in the entity chunk. A missing or empty Outputs or Tasks
+    Using This Output section, or an unparseable downstream label, adds a
+    `parse_warnings` entry to the task-level and corresponding entity chunk.
 - techniques:
   - selector path inside task block:
     - li > strong text exactly "Techniques"
@@ -501,7 +507,10 @@ When expected structure is missing, follow deterministic fallback order.
 
 3a. Missing entity section in task_task_mapping page
 - If one of Inputs/Guidelines and Tools/Outputs/Tasks Using This Output/Techniques is missing,
-  emit entity chunk with mapping_values = ["Not explicitly listed."] and add parse warning if enabled.
+  emit an entity chunk. For Outputs and Tasks Using This Output, use an empty
+  `mapping_values` array and include `parse_warnings`; do not present a missing
+  section as explicitly unlisted. Other entity sections retain the existing
+  `mapping_values = ["Not explicitly listed."]` fallback.
 
 4. Missing definition delimiter in glossary
 - Use text after strong as definition.

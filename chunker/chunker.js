@@ -12,12 +12,6 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const BOOK_ROOT = path.resolve(PROJECT_ROOT, process.env.BOOK_PATH || '../html-book');
 
-if (!require('fs').existsSync(BOOK_ROOT)) {
-  console.error(`\nError: HTML book directory not found: ${BOOK_ROOT}`);
-  console.error(`  BOOK_PATH = "${process.env.BOOK_PATH || '(not set — defaulting to ../html-book)'}"`);
-  console.error(`  Update BOOK_PATH in ${path.join(PROJECT_ROOT, '.env')} to the folder that contains chapters/`);
-  process.exit(1);
-}
 // ============================================================================
 // CONFIGURATION
 // ============================================================================
@@ -473,6 +467,20 @@ async function extractTaskTaskMappingChunks(filePath) {
       const sourceAnchor = anchor ? (anchor.getAttribute('href') || '') : '';
       const blockElements = collectUntil(el.nextElementSibling, ['H3', 'H2']);
       const entityData    = parseEntitySections(blockElements);
+      const downstreamIds = new Set();
+      const warnings = { outputs: [], tasks_using_this_output: [] };
+      if (!entityData.outputs.length) warnings.outputs.push('Outputs section is missing or empty.');
+      if (!entityData.tasks_using_this_output.length) {
+        warnings.tasks_using_this_output.push('Tasks Using This Output section is missing or empty.');
+      }
+      for (const value of entityData.tasks_using_this_output) {
+        if (/^not explicitly listed\.?$/i.test(value)) continue;
+        const match = value.match(/\b(\d+\.\d+)\b/);
+        if (match) downstreamIds.add(match[1]);
+        else warnings.tasks_using_this_output.push(`Could not extract a downstream task ID from: ${value}`);
+      }
+      const taskWarnings = [...warnings.outputs, ...warnings.tasks_using_this_output];
+      taskWarnings.forEach((warning) => console.warn(`  Task ${taskId}: ${warning}`));
       // Task-level chunk (spec §3.4.1)
       const taskText = buildTaskMappingText(taskId, taskName, currentChapter, entityData);
       chunks.push({
@@ -485,7 +493,8 @@ async function extractTaskTaskMappingChunks(filePath) {
         inputs: entityData.inputs,
         outputs: entityData.outputs,
         guidelines_and_tools: entityData.guidelines_and_tools,
-        downstream_task_ids: entityData.tasks_using_this_output,
+        downstream_task_ids: [...downstreamIds],
+        ...(taskWarnings.length ? { parse_warnings: taskWarnings } : {}),
         techniques: entityData.techniques,
         text: taskText,
         source_file: filePath,
@@ -498,7 +507,7 @@ async function extractTaskTaskMappingChunks(filePath) {
           values = [`${taskId}. ${taskName}`];
         } else {
           values = entityData[def.entityKey] || [];
-          if (values.length === 0) values = ['Not explicitly listed.']; // spec §5.3a
+          if (values.length === 0 && !warnings[def.entityKey]) values = ['Not explicitly listed.']; // spec §5.3a
         }
         const valuesText = values.map(v => `- ${v}`).join('\n');
         const entityText = `Task Mapping ${taskId} ${taskName}\nEntity: ${def.label}\nValues:\n${valuesText}`;
@@ -510,6 +519,7 @@ async function extractTaskTaskMappingChunks(filePath) {
           chapter: currentChapter,
           mapping_entity: def.entityKey,
           mapping_values: values,
+          ...(warnings[def.entityKey]?.length ? { parse_warnings: warnings[def.entityKey] } : {}),
           source_anchor: sourceAnchor,
           text: entityText,
           source_file: filePath,
@@ -540,11 +550,11 @@ function parseEntitySections(elements) {
       const label  = getText(strong).toLowerCase().replace(/:$/, '');
       const childUl = li.querySelector('ul');
       const values  = childUl ? getListItems(childUl) : [];
-      if      (label.includes('input'))            result.inputs = values;
-      else if (label.includes('guideline'))        result.guidelines_and_tools = values;
-      else if (label.includes('output'))           result.outputs = values;
-      else if (label.includes('tasks using'))      result.tasks_using_this_output = values;
-      else if (label.includes('technique'))        result.techniques = values;
+      if      (label === 'inputs')                  result.inputs = values;
+      else if (label === 'guidelines and tools')    result.guidelines_and_tools = values;
+      else if (label === 'outputs')                 result.outputs = values;
+      else if (label === 'tasks using this output') result.tasks_using_this_output = values;
+      else if (label === 'techniques')              result.techniques = values;
     }
   }
   return result;
@@ -756,6 +766,13 @@ async function extractOverviewChunks(filePath, chapterNum, chapterTitle) {
 // MAIN
 // ============================================================================
 async function main() {
+  if (!require('fs').existsSync(BOOK_ROOT)) {
+    console.error(`\nError: HTML book directory not found: ${BOOK_ROOT}`);
+    console.error(`  BOOK_PATH = "${process.env.BOOK_PATH || '(not set — defaulting to ../html-book)'}"`);
+    console.error(`  Update BOOK_PATH in ${path.join(PROJECT_ROOT, '.env')} to the folder that contains chapters/`);
+    process.exitCode = 1;
+    return;
+  }
   console.log('Starting BABOK Chunk Extraction per PARSER_SPEC.md...\n');
   const allChunks = [];
   console.log('-- Knowledge Areas (Chapters 3-8) --');
@@ -791,7 +808,11 @@ async function main() {
   console.log(`Total tokens : ${totalTokens.toLocaleString()}`);
   console.log('\nNext: node trainer/pinecone-upload.js');
 }
-main().catch(err => {
-  console.error('Fatal:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error('Fatal:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { extractTaskTaskMappingChunks };

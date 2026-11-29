@@ -40,3 +40,17 @@ chunker/embeddings-chunks.jsonl
 ```
 
 Do not edit the generated JSONL by hand. Fix the source HTML or parser implementation, then regenerate it. BABOK® is copyrighted by IIBA®; this project is for personal, non-commercial study only.
+
+Task relationship mappings keep output artifact names separate from downstream task
+labels. Task-level `downstream_task_ids` contains deduplicated IDs, while the
+`tasks_using_this_output` entity chunk retains the original labels. Missing or
+empty output/downstream sections and downstream labels without IDs are reported
+in `parse_warnings`; an explicitly unlisted relationship is not treated as a
+parser failure. A downstream listing alone does not establish whether the
+artifact is an input or a guideline.
+
+Run the mapping regression test with `node --test chunker/chunker.test.js`.
+After regenerating chunks, restart the trainer to reload them. If the Pinecone
+index uses changed chunk text, refresh the corresponding embeddings and index
+records; the uploader's positional embedding cache must not be reused for
+changed chunks. See the [trainer guide](../trainer/README.md#refreshing-the-index).
