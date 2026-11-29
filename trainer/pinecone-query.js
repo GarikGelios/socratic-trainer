@@ -1,46 +1,52 @@
 // BABOK RAG Query Script
-// Embeds a question, queries Pinecone for relevant chunks, and generates an answer
+// Searches a Pinecone document index and generates an answer
 //
 // Setup:
 //   1. Add PINECONE_API_KEY and OPENAI_API_KEY to .env file
-//   2. Ensure vectors are uploaded (node chunker/pinecone-upload.js)
+//   2. Ensure documents are uploaded (node trainer/pinecone-upload.js)
 //
 // Usage:
-//   node chunker/pinecone-query.js "What is stakeholder engagement?"
-//   node chunker/pinecone-query.js "What techniques help with elicitation?" --chunks-only
-//   node chunker/pinecone-query.js "Explain the BACCM model" --top 10
+//   node trainer/pinecone-query.js "What is stakeholder engagement?"
+//   node trainer/pinecone-query.js "What techniques help with elicitation?" --chunks-only
+//   node trainer/pinecone-query.js "Explain the BACCM model" --top 10
+//   node trainer/pinecone-query.js "What is stakeholder engagement?" --chunks-only --threshold 0.5
 
 require('dotenv').config();
-const { Pinecone } = require('@pinecone-database/pinecone');
 const OpenAI = require('openai');
+const { createPineconeDocuments } = require('./lib/pineconeDocuments');
+const { CONFIG: serverConfig } = require('./config');
 
 // ============================================================================
 // CONFIGURATION
 // ============================================================================
 
 const CONFIG = {
-//  indexName: 'ba-training',
-  indexName: 'ba-training-large-v2',
-  //embeddingModel: 'text-embedding-3-small',
-  embeddingModel: 'text-embedding-3-large',
+  indexName: serverConfig.indexName,
   chatModel: 'gpt-4o-mini',
   topK: 10,               // number of chunks to retrieve
-  scoreThreshold: 0.6,    // minimum similarity score to include
+  scoreThreshold: serverConfig.scoreThreshold,
 };
 
 // ============================================================================
 // PARSE CLI ARGUMENTS
 // ============================================================================
 
-function parseArgs() {
-  const args = process.argv.slice(2);
-  const options = { question: '', chunksOnly: false, topK: CONFIG.topK };
+function parseArgs(args = process.argv.slice(2)) {
+  const options = {
+    question: '', chunksOnly: false, topK: CONFIG.topK, scoreThreshold: CONFIG.scoreThreshold,
+  };
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--chunks-only') {
       options.chunksOnly = true;
-    } else if (args[i] === '--top' && args[i + 1]) {
-      options.topK = parseInt(args[i + 1], 10);
+    } else if (args[i] === '--top' || args[i] === '--threshold') {
+      const option = args[i];
+      if (args[i + 1] === undefined || !args[i + 1].trim()) {
+        throw new Error(`${option} requires a numeric value`);
+      }
+      const value = Number(args[i + 1]);
+      if (option === '--top') options.topK = value;
+      else options.scoreThreshold = value;
       i++;
     } else if (!args[i].startsWith('--')) {
       options.question = args[i];
@@ -48,12 +54,18 @@ function parseArgs() {
   }
 
   if (!options.question) {
-    console.error('Usage: node trainer/pinecone-query.js "Your question here" [--chunks-only] [--top N]');
+    console.error('Usage: node trainer/pinecone-query.js "Your question here" [--chunks-only] [--top N] [--threshold N]');
     console.error('\nExamples:');
     console.error('  node trainer/pinecone-query.js "What is stakeholder engagement?"');
     console.error('  node trainer/pinecone-query.js "List elicitation techniques" --chunks-only');
     console.error('  node trainer/pinecone-query.js "Explain BACCM" --top 10');
-    process.exit(1);
+    throw new Error('A question is required');
+  }
+  if (!Number.isSafeInteger(options.topK) || options.topK < 1 || options.topK > 10000) {
+    throw new Error('--top must be an integer between 1 and 10000');
+  }
+  if (!Number.isFinite(options.scoreThreshold) || options.scoreThreshold < -1 || options.scoreThreshold > 1) {
+    throw new Error('--threshold must be a number between -1 and 1');
   }
 
   return options;
@@ -64,45 +76,49 @@ function parseArgs() {
 // ============================================================================
 
 async function main() {
-  const { question, chunksOnly, topK } = parseArgs();
+  const { question, chunksOnly, topK, scoreThreshold } = parseArgs();
 
   if (!process.env.PINECONE_API_KEY) {
     console.error('❌ PINECONE_API_KEY not set in .env');
     process.exit(1);
   }
-  if (!process.env.OPENAI_API_KEY) {
+  if (!chunksOnly && !process.env.OPENAI_API_KEY) {
     console.error('❌ OPENAI_API_KEY not set in .env');
     process.exit(1);
   }
 
-  const openai = new OpenAI();
-  const pc = new Pinecone({ apiKey: process.env.PINECONE_API_KEY });
-  const index = pc.index(CONFIG.indexName);
+  const index = createPineconeDocuments({ apiKey: process.env.PINECONE_API_KEY, indexName: CONFIG.indexName });
 
-  // Step 1: Embed the question
   console.log(`\n❓ Question: "${question}"\n`);
-  console.log('🔍 Embedding question...');
-
-  const embeddingResponse = await openai.embeddings.create({
-    model: CONFIG.embeddingModel,
-    input: question,
-  });
-  const queryVector = embeddingResponse.data[0].embedding;
-
-  // Step 2: Query Pinecone
   console.log(`📎 Querying Pinecone (top ${topK})...\n`);
 
-  const results = await index.query({
-    vector: queryVector,
-    topK: topK,
-    includeMetadata: true,
-  });
-
-  const matches = (results.matches || []).filter(m => m.score >= CONFIG.scoreThreshold);
+  const results = await index.search(question, topK);
+  const matches = results.filter(m => m.score >= scoreThreshold);
 
   if (matches.length === 0) {
-    console.log('⚠️  No relevant chunks found above score threshold.');
-    process.exit(0);
+    if (results.length === 0) {
+      console.log('⚠️  Pinecone returned no matches.');
+    } else {
+      const bestScore = Math.max(...results.map(m => m.score));
+      console.log(`⚠️  All ${results.length} matches are below the ${scoreThreshold} score threshold (best: ${bestScore.toFixed(3)}).`);
+      console.log('Use --threshold to inspect lower-scoring results; check their relevance before changing the chat setting.');
+    }
+    return;
+  }
+
+  const fs = require('fs');
+  const chunksFile = require('path').join(__dirname, '../chunker/embeddings-chunks.jsonl');
+  const chunkLines = fs.readFileSync(chunksFile, 'utf8').split('\n').filter(Boolean);
+  const chunkMap = new Map();
+  chunkLines.forEach(line => {
+    const chunk = JSON.parse(line);
+    const key = chunk.id || chunk.chunk_id;
+    if (key) chunkMap.set(key, chunk);
+  });
+  for (const match of matches) {
+    if (!chunkMap.has(match.id)) {
+      throw new Error(`Local chunk data not found for ${match.id}; refresh the index and local chunks together`);
+    }
   }
 
   // Step 3: Display retrieved chunks
@@ -110,7 +126,7 @@ async function main() {
   console.log('─'.repeat(70));
 
   matches.forEach((match, i) => {
-    const meta = match.metadata || {};
+    const meta = { ...match.metadata, ...chunkMap.get(match.id) };
     const label =
       meta.title ||
       meta.task_name ||
@@ -144,25 +160,13 @@ async function main() {
   // Step 4: Build context from chunk JSONL data (richer than metadata alone)
   console.log('\nGenerating answer...\n');
 
-  // Load full chunk data for retrieved IDs
-  const fs = require('fs');
-  // Chunks produced by the chunker module — resolve path relative to this file
-  const chunksFile = require('path').join(__dirname, '../chunker/embeddings-chunks.jsonl');
-  const chunkLines = fs.readFileSync(chunksFile, 'utf8').split('\n').filter(Boolean);
-  const chunkMap = new Map();
-  chunkLines.forEach(line => {
-    const chunk = JSON.parse(line);
-    const key = chunk.id || chunk.chunk_id;
-    if (key) chunkMap.set(key, chunk);
-  });
-
   const contextParts = matches.map((match, i) => {
     const fullChunk = chunkMap.get(match.id);
-    if (!fullChunk) return `[${i + 1}] (chunk data not found for ${match.id})`;
 
     // Build readable context based on chunk type
     const chunkId = fullChunk.id || fullChunk.chunk_id || match.id;
     const parts = [`[${i + 1}] ${chunkId} (score: ${match.score.toFixed(3)})`];
+    if (fullChunk.text) return `${parts[0]}\n${fullChunk.text}`;
 
     if (fullChunk.purpose) parts.push(`Purpose: ${fullChunk.purpose}`);
     if (fullChunk.description) parts.push(`Description: ${fullChunk.description}`);
@@ -190,6 +194,7 @@ Answer questions using ONLY the provided context from the BABOK guide. Be specif
 If the context doesn't contain enough information to fully answer, say so.
 Format your answer with clear structure using headers, bullet points, and bold for key terms.`;
 
+  const openai = new OpenAI();
   const completion = await openai.chat.completions.create({
     model: CONFIG.chatModel,
     messages: [
@@ -212,7 +217,11 @@ Format your answer with clear structure using headers, bullet points, and bold f
   console.log(`Chunks used: ${matches.length}`);
 }
 
-main().catch(err => {
-  console.error('\n❌ Error:', err.message);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error('\n❌ Error:', err.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { parseArgs };

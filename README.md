@@ -6,7 +6,7 @@ This repository contains the application and HTML-to-chunk tooling. The BABOK so
 
 ## Get Started
 
-Requirements: Node.js, OpenAI and Pinecone API keys, and access to a Pinecone index configured for the selected embedding model.
+Requirements: Node.js 22 or later, OpenAI and Pinecone API keys, and a Pinecone document index with integrated embeddings on a `chunk_text` field. See the [trainer guide](trainer/README.md#pinecone-and-embeddings) for the current index configuration.
 
 1. Install dependencies for the two modules:
 
@@ -35,7 +35,7 @@ Requirements: Node.js, OpenAI and Pinecone API keys, and access to a Pinecone in
 
 4. Open `http://localhost:3000` for the trainer or `http://localhost:3000/chat` for chat.
 
-Uploading may take a while because embeddings are generated in batches. The uploader caches generated embeddings in `trainer/embeddings-cache.json` to avoid repeating that work.
+Pinecone embeds uploaded text in batches. Uploads and searches can incur charges; an existing legacy embeddings cache is not used. If the index is already populated, skip `npm run upload` until its contents need refreshing.
 
 ## Project Map
 
@@ -52,7 +52,7 @@ Start with the guide matching the work you want to do:
 
 ## Important
 
-- Keep the configured Pinecone index and embedding model aligned between upload and server query settings. See the [trainer guide](trainer/README.md#pinecone-and-embeddings).
+- The uploader and search use the index in `trainer-config.json`; its schema controls the embedding model. See the [trainer guide](trainer/README.md#pinecone-and-embeddings).
 - If chunk content changes, regenerate the chunks and refresh the embeddings; the [trainer guide](trainer/README.md#refreshing-the-index) covers the sequence.
 - BABOK® is copyrighted by IIBA®. This project is for personal, non-commercial study only.
 

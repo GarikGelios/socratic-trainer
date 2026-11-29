@@ -19,7 +19,6 @@
 
 require('dotenv').config();
 const express = require('express');
-const { Pinecone } = require('@pinecone-database/pinecone');
 const OpenAI = require('openai');
 
 const config = require('./config');
@@ -31,8 +30,8 @@ if (!process.env.PINECONE_API_KEY || !process.env.OPENAI_API_KEY) {
 }
 
 const openai = new OpenAI();
-const pc = new Pinecone({ apiKey: process.env.PINECONE_API_KEY });
-const index = pc.index(CONFIG.indexName);
+const { createPineconeDocuments } = require('./lib/pineconeDocuments');
+const index = createPineconeDocuments({ apiKey: process.env.PINECONE_API_KEY, indexName: CONFIG.indexName });
 
 const { chunkMap, trainableChunks } = require('./lib/chunkStore');
 const accessors = require('./lib/chunkAccessors');
@@ -45,7 +44,6 @@ const drills = require('./lib/drills');
 
 const chunkFormatting = createChunkFormatting({ chunkMap, categoryLabels: config.CHUNK_CATEGORY_LABELS });
 const rag = createRagPipeline({
-  openai,
   index,
   config: CONFIG,
   chunkMap,

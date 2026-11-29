@@ -2,7 +2,7 @@
   "_comment": "Application settings loaded by trainer/config/index.js. Keep required fields present; server.js does not define duplicate defaults.",
   "server": {
     "port": 3000,
-    "indexName": "ba-training-large-v2",
+    "indexName": "ba-training-large-v3",
     "embeddingModel": "text-embedding-3-large",
     "chatModel": "gpt-4.1-mini",
     "topK": 10,
